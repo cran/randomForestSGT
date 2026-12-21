@@ -7,6 +7,8 @@ rfsgt.workhorse <- function(formula,
                             filter = TRUE,
                             bsf = "inbag",
                             keep.only = NULL,
+                            keep.always = NULL,
+                            z.terms = NULL,
                             fast = TRUE,
                             pure.lasso = FALSE,
                             eps = .005,
@@ -80,9 +82,10 @@ rfsgt.workhorse <- function(formula,
   augmentX <- augmentXlist <- hcutCnt <- NULL
   term.map <- NULL
   ## keep only a requested subset of the features? ignored if filter is of type "tune.hcut"
+  ## the variables named in keep.always and z.terms belong to the requested subset
   xvar.keep <- xvar.org.names
   if (!is.null(keep.only) && !inherits(filter, "tune.hcut")) {
-    xvar.keep <- intersect(xvar.org.names, keep.only)
+    xvar.keep <- intersect(xvar.org.names, c(keep.only, keep.always, z.terms))
     if (length(xvar.keep) == 0) {
       stop("user specified filtering variables do not match original xvariable names\n")
     }
@@ -90,10 +93,36 @@ rfsgt.workhorse <- function(formula,
   ## hot-encode the data (which can be subsetted)
   xvar <- get.hotencode(data[, xvar.keep, drop=FALSE])
   xvar.source.full <- xvar
+  ## hot-encoded columns of the variables named in keep.always (NULL if none)
+  keep.always.names <- get.keep.always(keep.always, xvar)
+  ## hot-encoded columns of the variables named in z.terms (NULL if none)
+  z.terms.names <- get.keep.always(z.terms, xvar, "z.terms")
   ## dimension reduction using tune.hcut filtering variables
   ## filtering is switched off and we build the augmented x here
   if (inherits(filter, "tune.hcut")) {
     baselearnerO <- filter.baselearner(xvar, filter)
+    ## a tune.hcut filter fixes the terms: keep.always acts in tune.hcut, not here
+    if (!all(keep.always.names %in% baselearnerO$xvar.names)) {
+      warning("keep.always is ignored when filter is a tune.hcut object, and the filter ",
+              "does not contain: ",
+              paste(setdiff(keep.always.names, baselearnerO$xvar.names), collapse = ", "),
+              " (supply keep.always to tune.hcut)", call. = FALSE)
+    }
+    ## the same holds for z.terms: warn if the filter lacks a term that the option retains
+    if (!is.null(z.terms.names)) {
+      z.terms.missing <- setdiff(z.terms.names, baselearnerO$xvar.names)
+      if (length(z.terms.missing) == 0 && hcut > 1) {
+        xvar.filter <- xvar[, baselearnerO$xvar.names, drop = FALSE]
+        z.terms.missing <- get.z.terms(xvar.filter,
+                                       make.baselearner(xvar.filter, hcut)[, -seq_len(ncol(xvar.filter)), drop = FALSE],
+                                       z.terms.names, baselearnerO$xvar.augment.names)
+      }
+      if (length(z.terms.missing) > 0) {
+        warning("z.terms is ignored when filter is a tune.hcut object, and the filter ",
+                "does not contain: ", paste(z.terms.missing, collapse = ", "),
+                " (supply z.terms to tune.hcut)", call. = FALSE)
+      }
+    }
     term.map <- baselearnerO$term.map
     xvar <- baselearnerO$x[, baselearnerO$xvar.names, drop = FALSE]
     hcutCnt <- ncol(xvar)
@@ -117,6 +146,10 @@ rfsgt.workhorse <- function(formula,
     xvar.keep.custom <- filter.custom.rfsgt(formula, df, hcut=hcut, method="liberal", fast=fast,
                                           node.center=node.center)
     if (sum(colnames(xvar) %in% xvar.keep.custom) > 0) {
+      ## the filter always retains the linear terms of the keep.always and z.terms variables
+      if (!is.null(keep.always.names) || !is.null(z.terms.names)) {
+        xvar.keep.custom <- unique(c(xvar.keep.custom, keep.always.names, z.terms.names))
+      }
       xvar <- xvar[, colnames(xvar) %in% xvar.keep.custom, drop = FALSE]
     }
     rm(df)
@@ -137,6 +170,12 @@ rfsgt.workhorse <- function(formula,
   if (hcut > 1 && baselearner.flag) {
     augmentX <- make.baselearner(xvar, hcut)[, -(1:n.xvar), drop = FALSE]
     if (filter) {
+      ## the filter always retains the augmented terms of the z.terms variables:
+      ## every term in the retained variables that has a named variable as a parent
+      if (!is.null(z.terms.names)) {
+        xvar.keep.custom <- unique(c(xvar.keep.custom,
+                                     get.z.terms(xvar, augmentX, z.terms.names, xvar.keep.custom)))
+      }
       if (sum(colnames(augmentX) %in% xvar.keep.custom) > 0) {
         augmentX <- augmentX[, colnames(augmentX) %in% xvar.keep.custom, drop = FALSE]
         hcutCnt <- hcutCnt + ncol(augmentX)
@@ -452,7 +491,7 @@ rfsgt.workhorse <- function(formula,
                       rmbrIdent = nativeOutput$rmbrIdent,
                       ombrIdent = nativeOutput$ombrIdent,
                       ambrOffset = matrix(nativeOutput$ambrOffset, nrow = n),
-                      version = "2.0.0")
+                      version = "2.1.0")
   empr.risk <- NULL
   oob.empr.risk <- NULL
   empr.risk.cart <- NULL

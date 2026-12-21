@@ -1,13 +1,11 @@
 Package: randomForestSGT
-Version: 2.0.0
-Date: 2026-11-16
+Version: 2.1.0
+Date: 2026-12-21
 Title: Random Forest Super Greedy Trees
-Authors@R: c(person("Min", "Lu", email = "luminwin@gmail.com", role = "aut"),
-  person("Udaya B.", "Kogalur", email = "ubk@kogalur.com", role = c("aut", "cre")),
-  person("Hemant", "Ishwaran", email = "hemant.ishwaran@gmail.com", role = "aut"))
-Author: Min Lu [aut],
-  Udaya B. Kogalur [aut, cre],
-  Hemant Ishwaran [aut]
+Authors@R: c(person("Hemant", "Ishwaran", email = "hemant.ishwaran@gmail.com", role = "aut"),
+  person("Udaya B.", "Kogalur", email = "ubk@kogalur.com", role = c("aut", "cre")))
+Author: Hemant Ishwaran [aut],
+  Udaya B. Kogalur [aut, cre]
 Maintainer: Udaya B. Kogalur <ubk@kogalur.com>
 BugReports: https://github.com/kogalur/randomForestSGT/issues/
 Depends: R (>= 4.3.0)
@@ -28,6 +26,6 @@ Description: Implements random forest Super Greedy Trees (SGTs) for
 License: GPL (>= 3)
 URL: https://ishwaran.org/
 NeedsCompilation: yes
-Packaged: 2026-11-16 14:42:09 UTC; kogalur
+Packaged: 2026-12-21 19:56:25 UTC; kogalur
 Repository: CRAN
-Date/Publication: 2026-11-16 16:10:02 UTC
+Date/Publication: 2026-12-21 20:50:02 UTC

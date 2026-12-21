@@ -131,8 +131,8 @@ make.folds(n, M = 10)
     example, \code{tune = list(hcut = 5)} sets the largest \code{hcut}
     the tuner considers, and other list elements are passed on to
     \code{tune.hcut}.  Unless they are set in the list, the values of
-    \code{node.center} and \code{bsf} given in \code{...} are also used
-    for tuning.
+    \code{node.center}, \code{bsf}, \code{keep.always} and \code{z.terms}
+    given in \code{...} are also used for tuning.
 
     A \code{tune.hcut} object can also be passed directly as
     \code{filter}, without \code{tune}.  The same filter is then used in

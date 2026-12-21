@@ -18,8 +18,8 @@
 ##                 supplied in ..., that hcut's prefilter is used via use.tune.hcut;
 ##                 without hcut in ..., the tuner's selected hcut is used.
 ##                 tune = list(hcut = H) sets the maximum hcut evaluated by the tuner.
-##                 node.center and bsf supplied in ... are also used for tuning unless
-##                 they are set in tune.
+##                 node.center, bsf, keep.always and z.terms supplied in ... are also
+##                 used for tuning unless they are set in tune.
 ## verbose         print the results for each fold?
 ## fold.seeds      optional positive integer seed per fold, used for the R and the native
 ##                 random number generators of the fold's fit and prediction
@@ -134,9 +134,10 @@ cv.rfsgt <- function(formula, data, M = 10, folds = NULL, tune = FALSE, verbose 
              hcut.requested, ").", call. = FALSE)
       }
     }
-    ## node.center and bsf mean the same thing to tune.hcut and rfsgt: unless they are
-    ## set in tune, the values supplied to rfsgt are also used for the tuning
-    for (nn in c("node.center", "bsf")) {
+    ## node.center, bsf, keep.always and z.terms mean the same thing to tune.hcut and
+    ## rfsgt: unless they are set in tune, the values supplied to rfsgt are also used
+    ## for the tuning
+    for (nn in c("node.center", "bsf", "keep.always", "z.terms")) {
       if (!(nn %in% names(tune.args)) && !is.null(dots[[nn]])) {
         tune.args[[nn]] <- dots[[nn]]
       }

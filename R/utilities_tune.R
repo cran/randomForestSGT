@@ -28,7 +28,9 @@ tune.hcut <- function(f, data, hcut=3,
                       pure.lasso.cv=TRUE,
                       bsf="inbag",
                       verbose=FALSE,
-                      node.center=TRUE) {
+                      node.center=TRUE,
+                      keep.always=NULL,
+                      z.terms=NULL) {
   if (!is.logical(node.center) || length(node.center) != 1L || is.na(node.center)) {
     stop("node.center must be TRUE or FALSE")
   }
@@ -50,6 +52,10 @@ tune.hcut <- function(f, data, hcut=3,
       nfolds < 2L || nfolds > N || nfolds != as.integer(nfolds)) {
     stop("nfolds must be an integer between 2 and the number of observations")
   }
+  ## hot-encoded columns of the variables named in keep.always (NULL if none)
+  keep.always.names <- get.keep.always(keep.always, x)
+  ## hot-encoded columns of the variables named in z.terms (NULL if none)
+  z.terms.names <- get.keep.always(z.terms, x, "z.terms")
   ## pull yvar and redefine the data using the hot-encoded X
   yvar.names <- o.stump$yvar.names
   f <- as.formula(paste(yvar.names, "~."))
@@ -66,6 +72,10 @@ tune.hcut <- function(f, data, hcut=3,
   else {
     filterS <- c(yvar.names, colnames(x))
   }
+  ## the preliminary reduction always retains the keep.always and z.terms variables
+  if (!is.null(keep.always.names) || !is.null(z.terms.names)) {
+    filterS <- unique(c(filterS, keep.always.names, z.terms.names))
+  }
   if (hcut.max >= hcut.threshold) {
     filterX <- unique(c(filterS,
       filter.rfsgt(f, data[, filterS, drop=FALSE], hcut=hcut.threshold,
@@ -78,6 +88,10 @@ tune.hcut <- function(f, data, hcut=3,
   dots$tune <- FALSE
   dots$bootstrap <- "none"
   dots$node.center <- node.center
+  ## the filter of each hcut always retains the keep.always variables
+  dots$keep.always <- keep.always.names
+  ## and every term of its family that has a z.terms variable as a parent
+  dots$z.terms <- z.terms.names
   xd.info <- lapply(hcutSeq, function(hcut) {
     if (isTRUE(verbose)) {
       cat("dimension reduction, hcut:", hcut, "\n")
@@ -181,6 +195,8 @@ tune.hcut <- function(f, data, hcut=3,
   attr(filter, "node.center") <- node.center
   attr(filter, "hcut") <- hcutSeq[idx]
   attr(filter, "hcutSeq") <- hcutSeq
+  attr(filter, "keep.always") <- keep.always
+  attr(filter, "z.terms") <- z.terms
   class(filter) <- "tune.hcut"
   filter
 }
@@ -192,6 +208,72 @@ tune.hcut <- function(f, data, hcut=3,
 ## cv-fold utility
 cv.folds <- function (n, folds = 10) {
   split(sample(1:n), rep(1:folds, length = n))
+}
+## hot-encoded columns of the variables named in keep.always or in z.terms
+## x is the hot-encoded x: its map sends each variable to its columns
+## arg is the name of the option, used in the error messages
+get.keep.always <- function(keep.always, x, arg = "keep.always") {
+  if (is.null(keep.always)) {
+    return(NULL)
+  }
+  if (!is.character(keep.always) || anyNA(keep.always)) {
+    stop(arg, " must be a character vector of x-variable names")
+  }
+  keep.always <- unique(keep.always)
+  xmap <- attr(x, "hotencode")$map
+  if (is.null(xmap)) {
+    xmap <- as.list(colnames(x))
+    names(xmap) <- colnames(x)
+  }
+  if (!all(keep.always %in% names(xmap))) {
+    stop(arg, " names variables that are not x-variables: ",
+         paste(setdiff(keep.always, names(xmap)), collapse = ", "))
+  }
+  unique(unlist(xmap[keep.always], use.names = FALSE))
+}
+## augmented terms that the z.terms option adds to the terms of the filter
+##
+## x              retained hot-encoded columns (the linear terms)
+## augmentX       augmented terms of the hcut family built from x
+## z.terms.names  hot-encoded columns of the variables named in z.terms
+## keep           terms that the filter has already retained
+##
+## A term is added when one of its parents is a named column.  Three kinds of
+## terms hold no information beyond the terms already present and are not
+## added: a term that is constant in the data (the product of two indicator
+## columns of one factor), a power of a column that takes two values (the
+## square of a binary variable), and a term whose column repeats a retained
+## term or a term added before it.
+get.z.terms <- function(x, augmentX, z.terms.names, keep = NULL) {
+  if (is.null(z.terms.names) || is.null(augmentX) || ncol(augmentX) == 0) {
+    return(NULL)
+  }
+  ## augmented terms that have a named column as a parent
+  term.map <- get.term.map(x, filter = colnames(augmentX))
+  pt <- sapply(term.map$xvar.names, function(xx) {any(xx %in% z.terms.names)})
+  pt <- pt & !(term.map$term %in% keep)
+  if (sum(pt) == 0) {
+    return(NULL)
+  }
+  ## constant terms
+  aug <- as.matrix(augmentX[, pt, drop = FALSE])
+  ok <- apply(aug, 2, function(xx) {
+    xx <- xx[is.finite(xx)]
+    length(xx) > 0 && min(xx) < max(xx)
+  })
+  ## powers of a column that takes two values
+  binary <- colnames(x)[sapply(colnames(x), function(nn) {
+    length(unique(x[is.finite(x[, nn]), nn])) <= 2
+  })]
+  ok <- ok & !sapply(term.map$xvar.names[pt], function(xx) {
+    length(unique(xx)) == 1 && all(xx %in% binary)
+  })
+  ## terms that repeat a retained term or an earlier added term
+  retained <- cbind(as.matrix(x),
+                    as.matrix(augmentX[, colnames(augmentX) %in% keep, drop = FALSE]))
+  ok <- ok & !(duplicated(c(asplit(unname(retained), 2), asplit(unname(aug), 2)))[
+    -(seq_len(ncol(retained)))])
+  colnames(aug)[ok]
 }
 ## confirm this is a term.map object
 is.term.map <- function(x) {

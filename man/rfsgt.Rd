@@ -18,6 +18,8 @@ rfsgt(formula,
       filter = (hcut > 1),
       bsf = if (hcut > 0 && isFALSE(node.center)) "oob" else "inbag",
       keep.only = NULL,
+      keep.always = NULL,
+      z.terms = NULL,
       fast = TRUE,
       pure.lasso = FALSE,
       eps = .005,
@@ -55,20 +57,21 @@ rfsgt(formula,
     score, trees of 25 terminal nodes were as accurate on average as trees
     of 100 over twelve datasets and grow faster.}
 
-  \item{nodesize}{Minumum size of terminal node.  Set internally if
+  \item{nodesize}{Minimum size of terminal node.  Set internally if
     not specified.}
 
   \item{filter}{Logical value specifying whether dimension reduction
     (filtering) of features should be performed. Can also be specified
     using the helper function \code{tune.hcut} which performs dimension
-    reduction prior to fitting.  See examples below.}
+    reduction prior to fitting.  See the subsection on filtering in
+    Details and the examples below.}
 
   \item{bsf}{Best split first (BSF) empirical risk minimization
     strategy. Accepted values are \code{"oob"} and \code{"inbag"}.
     The default uses "inbag" unless \code{hcut}>0 and \code{node.center}
     is \code{FALSE}.  Setting \code{bsf="inbag"} uses 
     inbag empirical risk minimization and therefore produces the most
-    releastic OOB error rates.  This setting is suitable when
+    realistic OOB error rates.  This setting is suitable when
     \code{node.center} is \code{TRUE} as this is the most robust version
     of SGTs.  Otherwise, use \code{bsf="oob"} which is a guardrail to
     avoid numerical problems especially for larger \code{hcut} values;
@@ -77,6 +80,40 @@ rfsgt(formula,
   \item{keep.only}{Character vector specifying the features of interest.
   The data is pre-filtered to keep only these requested variables.
   Ignored if filter is specified using \code{tune.hcut}.}
+
+  \item{keep.always}{Character vector naming features that the filter
+    must retain.  Filtering can remove a feature whose effect on the
+    response is weak, for example a treatment variable whose effect is
+    small relative to the other features.  The linear term of each
+    feature named here is always kept as a candidate, whether or not
+    the filter selects it.  Its squares and interactions are kept only
+    if the filter selects them.  The option makes the feature available
+    to the lasso and does not force a nonzero coefficient.  Features
+    named here are also kept if \code{keep.only} leaves them out.  The
+    helper \code{tune.hcut} takes the same option.  When \code{filter}
+    is supplied by \code{tune.hcut}, name the features in the call to
+    \code{tune.hcut}; the option is then ignored here, and a warning is
+    issued if the filter does not contain them.}
+
+  \item{z.terms}{Character vector naming features for which the filter
+    must retain every term.  The filter keeps every term of the
+    \code{hcut} family that is formed from a feature named here, alone
+    or together with features that the filter retains.  For
+    \code{hcut}=3 these are the linear term of the named feature, its
+    square, and its interaction with every retained feature.  Compare
+    \code{keep.always}, which keeps the linear term only.  The option
+    is intended for a treatment or exposure whose effect is the target
+    of the analysis; see the subsection on filtering in Details.  It
+    makes the terms available to the lasso and does not force nonzero
+    coefficients.  A term that is constant in the data or that repeats
+    another term is not added; the square of a binary feature is an
+    example.  Features named here are also kept if \code{keep.only}
+    leaves them out.  The helper \code{tune.hcut} takes the same
+    option.  When \code{filter} is supplied by \code{tune.hcut}, name
+    the features in the call to \code{tune.hcut}; the option is then
+    ignored here, and a warning is issued if the filter lacks one of
+    these terms.  The option has no effect when \code{filter=FALSE},
+    because the dictionary is then complete.}
 
   \item{fast}{Use fast filtering?}
     
@@ -181,168 +218,257 @@ rfsgt(formula,
   trees with the flexibility of multivariate cuts and the stabilizing
   effect of aggregation.
 
-  The main user control for split geometry is \code{hcut}.  Smaller
-  values give simpler cut families; larger values allow richer
-  polynomial and interaction structure.  Thus \code{rfsgt} is able to
-  span random-forest-like axis-aligned splits all the way to
-  genuinely multivariate geometric partitioning.  When the signal is
-  approximately linear or only mildly nonlinear, smaller \code{hcut}
-  values may be sufficient.  When the signal involves curvature or
-  interactions, larger \code{hcut} values can reduce bias and often
-  achieve the same structural fit with fewer splits.
+  The subsections below describe each part.  The subsection on split
+  geometry lists the families of scores indexed by \code{hcut}.  The
+  subsection on regularization describes four safeguards that keep the
+  richer families stable, namely the lasso penalty, the filter that
+  reduces the dictionary, the fallback to CART splits and the restricted
+  score.  The subsection on local coefficients describes the beta values
+  and partial contributions that the forest stores.  The last subsection
+  summarizes the roles of the main options.
 
-  An equally important feature of SGTs is that the fitted forest is not
-  only a prediction device.  Because each split score and each terminal-node
-  predictor is a sparse lasso model, the forest also stores local
-  coefficient information.  For a given observation, each tree contributes
-  the coefficient vector from the terminal node containing that
-  observation, and averaging across trees yields forest-level beta
-  summaries that are usually more stable than the coefficients from any
-  single tree.  These beta values are local and data-adaptive: they can
-  change from one region of the feature space to another; they should
-  therefore be viewed as coefficient functions rather than a single
-  global regression vector.
+  \subsection{Split geometry}{
 
-  This gives SGTs a genuinely hybrid character.  The partition of the
-  feature space is nonparametric, as in a tree or forest, but within each
-  local region the fitted response is represented by a sparse parametric
-  expansion.  Built-in helpers such as \code{get.beta} expose this
-  structure by returning both beta summaries and corresponding partial
-  term contributions.  For a main effect, the contribution is the local
-  beta multiplied by the covariate value; for an interaction, it is the
-  local interaction coefficient multiplied by the associated product term.
-  In many applications, these summaries can be as informative as the
-  prediction itself because they show which variables, nonlinear terms,
-  and interactions are driving the fitted value near the observation of
-  interest.  For centered fits, \code{get.beta} expands each node
-  polynomial in the original coordinates before averaging; hence the
-  coefficients and contributions are in the units of the data, and the
-  change made by the restricted score is reported as a separate
-  \code{response.adjustment}.  For new-data explanations, pass the
-  original grow object through \code{get.beta(pred, grow = fit)}.
+    The main user control for split geometry is \code{hcut}.  Smaller
+    values give simpler cut families; larger values allow richer
+    polynomial and interaction structure.  Thus \code{rfsgt} is able to
+    span random-forest-like axis-aligned splits all the way to
+    genuinely multivariate geometric partitioning.  When the signal is
+    approximately linear or only mildly nonlinear, smaller \code{hcut}
+    values may be sufficient.  When the signal involves curvature or
+    interactions, larger \code{hcut} values can reduce bias and often
+    achieve the same structural fit with fewer splits.
 
-  
-  Parametric models used for splitting are indexed by \code{hcut}
-  corresponding to the following geometric regions:
+    Parametric models used for splitting are indexed by \code{hcut}
+    corresponding to the following geometric regions:
 
-\enumerate{
+    \enumerate{
 
-   \item \code{hcut}=1 (hyperplane) linear model using all variables.
-   \item \code{hcut}=2 (ellipse) plus all quadratic terms.
-   \item \code{hcut}=3 (oblique ellipse) plus all pairwise interactions.
-   \item \code{hcut}=4 plus all polynomials of degree 3 of two variables.
-   \item \code{hcut}=5 plus all polynomials of degree 4 of three variables.
-   \item \code{hcut}=6 plus all three-way interactions.
-   \item \code{hcut}=7 plus all four-way interactions.
+      \item \code{hcut}=1 (hyperplane) linear model using all variables.
+      \item \code{hcut}=2 (ellipse) plus all quadratic terms.
+      \item \code{hcut}=3 (oblique ellipse) plus all pairwise interactions.
+      \item \code{hcut}=4 plus all polynomials of degree 3 of two variables.
+      \item \code{hcut}=5 plus all polynomials of degree 4 of three variables.
+      \item \code{hcut}=6 plus all three-way interactions.
+      \item \code{hcut}=7 plus all four-way interactions.
 
- }
+    }
 
-  Setting \code{hcut}=0 gives CART splits where cuts are parallel to the
-  coordinate axis (axis-aligned cuts).  Thus, \code{hcut}=0 is similar to
-  random forests and can be viewed as the baseline case of the SGT
-  framework.
+    Setting \code{hcut}=0 gives CART splits where cuts are parallel to the
+    coordinate axis (axis-aligned cuts).  Thus, \code{hcut}=0 is similar to
+    random forests and can be viewed as the baseline case of the SGT
+    framework.
 
-  A major part of the implementation is devoted to regularization and
-  stabilization, because richer cut families can otherwise become unstable
-  in small nodes or in the presence of collinearity.  The first safeguard
-  is the lasso itself.  At each node, the split-defining score is fit with
-  an \eqn{\ell_1} penalty, and the penalty is chosen by cross-validation.
-  This induces sparsity, controls local complexity, and lets the procedure
-  adapt to the amount of information available in the node.  Near the root,
-  where sample sizes are larger, the fitted score can support richer
-  geometry.  Deeper in the tree, lasso sparsity and smaller node sizes tend
-  to simplify the split automatically.
+  }
 
-  A second safeguard is feature filtering.  When the predictor dimension is
-  moderate or large, the candidate dictionary implied by \code{hcut} can be
-  very large.  The implementation can therefore pre-filter variables using
-  shallow pilot fits and retain only variables that appear with nonzero
-  lasso coefficients.  This reduces runtime and variance before the final
-  forest is grown.  The helper \code{tune.hcut} is the intended front-end
-  for this step: it can pre-filter variables and also choose a suitable
-  \code{hcut} value before the final call to \code{rfsgt}.  In practice,
-  this is often the safest workflow when interactions or higher-order terms
-  are being considered.
+  \subsection{Regularization}{
 
-  A third safeguard is automatic simplification of a branch when the
-  lasso modeling is no longer paying off.  The algorithm then replaces
-  the lasso-induced split by the best CART coordinate-threshold split at
-  that node and in place of local lasso node estimators, simple
-  CART-style sample-average predictors are used along that branch.  In
-  other words, in the presence of numerical instability, the procedure
-  can simplify both the split geometry and the local node model, which
-  prevents unstable or unnecessary parametric structure from being
-  pushed deeper into the tree.
+    A major part of the implementation is devoted to regularization and
+    stabilization, because richer cut families can otherwise become
+    unstable in small nodes or in the presence of collinearity.  Four
+    safeguards are used.
 
-  The argument \code{pure.lasso} controls whether this simplification is
-  allowed.  With the default behavior, a branch may switch from the
-  richer lasso-based representation to a simpler CART-style
-  representation when the latter is more stable or gives better
-  empirical risk reduction.  Setting \code{pure.lasso=TRUE} shuts this
-  switch off.  This is useful when a user wants a fully lasso-defined
-  tree for methodological reasons, but in difficult data settings it can
-  also lead to shallower trees because branches that would otherwise be
-  stabilized by CART are instead left unsplit.
+    \subsection{Lasso penalty}{
 
-  The argument \code{bsf}, although related, addresses a different
-  question.  It does not turn CART fallback on or off.  Instead, it
-  decides which data drive empirical risk minimization during BSF
-  search.  With \code{bsf="inbag"}, the split comparison is based on
-  in-bag data.  With \code{bsf="oob"}, the same comparison uses
-  out-of-bag (OOB) data as a held-out check.  This indirectly has
-  implications when deciding on CART fallback, however, because it
-  allows the algorithm to use out of sample data to decide whether the
-  current SGT candidate really improves generalization relative to the
-  best CART candidate at the same node.  If the CART candidate wins
-  under the chosen risk criterion, the branch is simplified exactly as
-  described above: CART split geometry is used and CART-style node
-  estimators replace the local lasso fits down that branch.  This guard
-  is especially helpful under potentially numerically unstable models
-  when \code{hcut > 0}.  As with any model-selection procedure that
-  reuses held-out data, however, users should remember that the reported
-  OOB error can then be mildly optimistic.
+      The first safeguard is the lasso itself.  At each node, the
+      split-defining score is fit with an \eqn{\ell_1} penalty, and the
+      penalty is chosen by cross-validation.  This induces sparsity,
+      controls local complexity, and lets the procedure adapt to the
+      amount of information available in the node.  Near the root, where
+      sample sizes are larger, the fitted score can support richer
+      geometry.  Deeper in the tree, lasso sparsity and smaller node
+      sizes tend to simplify the split automatically.
 
-  A fourth safeguard is the restricted score, \code{node.restrict}.  A
-  lasso terminal node predicts with a polynomial estimated from its
-  inbag cases.  An observation routed to the node can lie outside the
-  region those cases occupy, and there a retained square or product
-  takes values no inbag case produced; the prediction can then leave the
-  response range by orders of magnitude, most often in small trees and
-  at larger \code{hcut}.  With \code{node.restrict=TRUE} (the default)
-  the polynomial is evaluated at the nearest point of the node's inbag
-  box and the result is confined to the node's inbag response range.
-  Inbag cases are evaluated as before; growth, routing and inbag
-  predictions are therefore unchanged, and the restriction acts on the OOB ensemble
-  and error rate, on the OOB risks of candidate daughters when
-  \code{bsf="oob"}, and on new data.  Over twelve regression datasets
-  it removed every failure of small trees and left the error of large
-  trees unchanged; hence tree size can be chosen for speed.  With it,
-  \code{hcut} values of 2 to 4 were more accurate than \code{hcut=1}
-  and than CART on average.  \code{node.restrict=FALSE} reproduces the
-  evaluation of earlier versions.
+    }
 
-  From a practical point of view, the main tuning parameters have clear
-  roles.  Use \code{hcut} to control cut richness, \code{treesize} and
-  \code{nodesize} to control tree complexity, \code{filter} or
-  \code{tune.hcut} when the feature space is large, and
-  \code{pure.lasso} only when you explicitly want to over-ride CART
-  fallback.  Users new to the method can usually start with the
-  defaults.  Users working with interaction-heavy or high-dimensional
-  data will typically benefit from filtering, \code{tune.hcut}, and
-  OOB-based BSF.  Users interested mainly in prediction can simply call
-  \code{predict.rfsgt}.  Users interested in the local parametric
-  structure can query the same fitted forest with \code{get.beta} to
-  recover beta summaries and partial contributions without fitting a
-  separate surrogate model.  For that purpose grow shallow trees, with
-  nodes of about 100 cases or more: the terminal coefficients are
-  shrunk by the lasso and attenuated by the selection of the splits in
-  small nodes, while the prediction error is insensitive to tree size
-  with the restricted score (see \code{get.beta}).
+    \subsection{Filtering}{
+
+      A second safeguard is filtering.  When the predictor dimension is
+      moderate or large, the candidate dictionary implied by \code{hcut}
+      can be very large.  With \code{filter=TRUE}, which is the default
+      when \code{hcut} is 2 or more, the dictionary is reduced before
+      the forest is grown.  This reduces runtime and variance.  The filter
+      selects individual terms of the dictionary and not only features.
+      It can therefore keep one square or interaction of a feature and
+      leave out the others.
+
+      The filter works through the families one at a time, from
+      \code{hcut}=1 up to the requested value.  For each family it forms
+      every term as a column, grows a shallow SGT on the standardized
+      data, and takes the average absolute lasso coefficient of each
+      term over the nodes of that tree as the weight of the term.  It
+      then runs \command{cv.varpro} from the \pkg{varPro} package on the
+      term columns with these weights as split weights, and keeps the
+      terms with positive importance under the liberal selection rule of
+      \command{cv.varpro}.  When this selection cannot be computed, the
+      terms with positive weight are kept instead.  The retained
+      dictionary is the union of the terms kept for the different
+      families, together with the linear term of every feature that has
+      a retained square or interaction.
+
+      Three options adjust what the filter may remove.  \code{keep.only}
+      restricts the features before the filter is applied.
+      \code{keep.always} names features whose linear term is kept
+      whatever the filter selects.  \code{z.terms} names features for
+      which every term of the family is kept.  For \code{hcut}=3 these
+      are the linear term, the square, and the interaction with each
+      feature that the filter retains.  The
+      last option is intended for a treatment or exposure whose effect
+      is the target of the analysis.  When such a feature is correlated
+      with other features, its square, its interactions and the squares
+      of the other features can predict the response nearly equally
+      well, and the filter, which selects for prediction, keeps only
+      some of them.  The choice changes the estimated effect of the
+      treatment, because an interaction with the treatment changes that
+      effect and a square of another feature does not.  With
+      \code{z.terms} the filter selects among the terms of the other
+      features only.
+
+      The helper \code{tune.hcut} is the intended front-end for this
+      step.  It builds the dictionary for every value of \code{hcut}
+      from 0 up to a maximum, applying the filter for values of 2 and
+      above, estimates the prediction error of each value by
+      cross-validation, and returns the dictionary of the value with the
+      smallest error.  When there are more than \code{p.filter} features
+      (40 by default), a preliminary filter at \code{hcut}=1 first
+      reduces the features.  Passing the result as \code{filter} to
+      \code{rfsgt} fixes both \code{hcut} and the dictionary, and
+      \code{use.tune.hcut} extracts the dictionary of any other value.
+      In practice, this is often the safest workflow when interactions
+      or higher-order terms are being considered.  \code{keep.always}
+      and \code{z.terms} are also options of \code{tune.hcut}.
+
+      The filter uses the responses of all cases.  The OOB error of a
+      forest grown after filtering is therefore optimistic.
+      \code{cv.rfsgt} repeats the filter within each fold and gives an
+      honest estimate of the prediction error.
+
+    }
+
+    \subsection{CART fallback}{
+
+      A third safeguard is automatic simplification of a branch when the
+      lasso modeling is no longer paying off.  The algorithm then replaces
+      the lasso-induced split by the best CART coordinate-threshold split at
+      that node and in place of local lasso node estimators, simple
+      CART-style sample-average predictors are used along that branch.  In
+      other words, in the presence of numerical instability, the procedure
+      can simplify both the split geometry and the local node model, which
+      prevents unstable or unnecessary parametric structure from being
+      pushed deeper into the tree.
+
+      The argument \code{pure.lasso} controls whether this simplification is
+      allowed.  With the default behavior, a branch may switch from the
+      richer lasso-based representation to a simpler CART-style
+      representation when the latter is more stable or gives better
+      empirical risk reduction.  Setting \code{pure.lasso=TRUE} shuts this
+      switch off.  This is useful when a user wants a fully lasso-defined
+      tree for methodological reasons, but in difficult data settings it can
+      also lead to shallower trees because branches that would otherwise be
+      stabilized by CART are instead left unsplit.
+
+      The argument \code{bsf}, although related, addresses a different
+      question.  It does not turn CART fallback on or off.  Instead, it
+      decides which data drive empirical risk minimization during BSF
+      search.  With \code{bsf="inbag"}, the split comparison is based on
+      in-bag data.  With \code{bsf="oob"}, the same comparison uses
+      out-of-bag (OOB) data as a held-out check.  This indirectly has
+      implications when deciding on CART fallback, however, because it
+      allows the algorithm to use out of sample data to decide whether the
+      current SGT candidate really improves generalization relative to the
+      best CART candidate at the same node.  If the CART candidate wins
+      under the chosen risk criterion, the branch is simplified exactly as
+      described above: CART split geometry is used and CART-style node
+      estimators replace the local lasso fits down that branch.  This guard
+      is especially helpful under potentially numerically unstable models
+      when \code{hcut > 0}.  As with any model-selection procedure that
+      reuses held-out data, however, users should remember that the reported
+      OOB error can then be mildly optimistic.
+
+    }
+
+    \subsection{Restricted score}{
+
+      A fourth safeguard is the restricted score, \code{node.restrict}.  A
+      lasso terminal node predicts with a polynomial estimated from its
+      inbag cases.  An observation routed to the node can lie outside the
+      region those cases occupy, and there a retained square or product
+      takes values no inbag case produced; the prediction can then leave the
+      response range by orders of magnitude, most often in small trees and
+      at larger \code{hcut}.  With \code{node.restrict=TRUE} (the default)
+      the polynomial is evaluated at the nearest point of the node's inbag
+      box and the result is confined to the node's inbag response range.
+      Inbag cases are evaluated as before; growth, routing and inbag
+      predictions are therefore unchanged, and the restriction acts on the OOB ensemble
+      and error rate, on the OOB risks of candidate daughters when
+      \code{bsf="oob"}, and on new data.  Over twelve regression datasets
+      it removed every failure of small trees and left the error of large
+      trees unchanged; hence tree size can be chosen for speed.  With it,
+      \code{hcut} values of 2 to 4 were more accurate than \code{hcut=1}
+      and than CART on average.  \code{node.restrict=FALSE} reproduces the
+      evaluation of earlier versions.
+
+    }
+
+  }
+
+  \subsection{Local coefficients}{
+
+    An equally important feature of SGTs is that the fitted forest is not
+    only a prediction device.  Because each split score and each terminal-node
+    predictor is a sparse lasso model, the forest also stores local
+    coefficient information.  For a given observation, each tree contributes
+    the coefficient vector from the terminal node containing that
+    observation, and averaging across trees yields forest-level beta
+    summaries that are usually more stable than the coefficients from any
+    single tree.  These beta values are local and data-adaptive: they can
+    change from one region of the feature space to another; they should
+    therefore be viewed as coefficient functions rather than a single
+    global regression vector.
+
+    This gives SGTs a genuinely hybrid character.  The partition of the
+    feature space is nonparametric, as in a tree or forest, but within each
+    local region the fitted response is represented by a sparse parametric
+    expansion.  Built-in helpers such as \code{get.beta} expose this
+    structure by returning both beta summaries and corresponding partial
+    term contributions.  For a main effect, the contribution is the local
+    beta multiplied by the covariate value; for an interaction, it is the
+    local interaction coefficient multiplied by the associated product term.
+    In many applications, these summaries can be as informative as the
+    prediction itself because they show which variables, nonlinear terms,
+    and interactions are driving the fitted value near the observation of
+    interest.  For centered fits, \code{get.beta} expands each node
+    polynomial in the original coordinates before averaging; hence the
+    coefficients and contributions are in the units of the data, and the
+    change made by the restricted score is reported as a separate
+    \code{response.adjustment}.  For new-data explanations, pass the
+    original grow object through \code{get.beta(pred, grow = fit)}.
+
+  }
+
+  \subsection{Practical guidance}{
+
+    From a practical point of view, the main tuning parameters have clear
+    roles.  Use \code{hcut} to control cut richness, \code{treesize} and
+    \code{nodesize} to control tree complexity, \code{filter} or
+    \code{tune.hcut} when the feature space is large, and
+    \code{pure.lasso} only when you explicitly want to over-ride CART
+    fallback.  Users new to the method can usually start with the
+    defaults.  Users working with interaction-heavy or high-dimensional
+    data will typically benefit from filtering, \code{tune.hcut}, and
+    OOB-based BSF.  Users interested mainly in prediction can simply call
+    \code{predict.rfsgt}.  Users interested in the local parametric
+    structure can query the same fitted forest with \code{get.beta} to
+    recover beta summaries and partial contributions without fitting a
+    separate surrogate model.  For that purpose grow shallow trees, with
+    nodes of about 100 cases or more: the terminal coefficients are
+    shrunk by the lasso and attenuated by the selection of the splits in
+    small nodes, while the prediction error is insensitive to tree size
+    with the restricted score (see \code{get.beta}).
+
+  }
 
 }
-
-
-
 
 \value{
 
@@ -853,6 +979,55 @@ print(rfsgt(y~.,dta, filter=f))
 print(rfsgt(y~.,dta, filter=use.tune.hcut(f, hcut=1)))
 print(rfsgt(y~.,dta, filter=use.tune.hcut(f, hcut=2)))
 print(rfsgt(y~.,dta, filter=use.tune.hcut(f, hcut=3)))
+
+## ------------------------------------------------------------
+##
+## keep.always: features that the filter must retain
+##
+## ------------------------------------------------------------
+
+## simulate the data: the response does not depend on z
+n <- 200
+p <- 10
+x <- matrix(rnorm(n * p), ncol=p)
+dta <- data.frame(y = x[, 1] + x[, 2]^2 + rnorm(n), z = rnorm(n), x = x)
+
+## the filter is free to remove z
+print(rfsgt(y~., dta, hcut=3)$xvar.names)
+
+## z is always retained
+print(rfsgt(y~., dta, hcut=3, keep.always="z")$xvar.names)
+
+## the same option in tune.hcut
+f <- tune.hcut(y~., dta, hcut=3, keep.always="z")
+print(rfsgt(y~., dta, filter=use.tune.hcut(f, hcut=3))$xvar.names)
+
+## ------------------------------------------------------------
+##
+## z.terms: features whose terms the filter must retain
+##
+## ------------------------------------------------------------
+
+## simulate the data: z is a treatment that is correlated with x.1,
+## and the effect of z on the response depends on x.1
+n <- 500
+p <- 5
+z <- rnorm(n)
+x <- matrix(rnorm(n * p), ncol=p)
+x[, 1] <- .9 * z + sqrt(1 - .9^2) * x[, 1]
+dta <- data.frame(y = -z^2 + (2.5 + .5 * z) * x[, 1] + 2.5 * x[, 2] + rnorm(n),
+                  z = z, x = x)
+
+## the filter is free to choose among z^2, the interaction of z with x.1
+## and x.1^2, which predict the response nearly equally well
+print(rfsgt(y~., dta, hcut=3)$term.map$term)
+
+## z, z^2 and the interaction of z with every retained feature are kept
+print(rfsgt(y~., dta, hcut=3, z.terms="z")$term.map$term)
+
+## the same option in tune.hcut
+f <- tune.hcut(y~., dta, hcut=3, z.terms="z")
+print(rfsgt(y~., dta, filter=use.tune.hcut(f, hcut=3))$term.map$term)
 
 ## ------------------------------------------------------------
 ##

@@ -1,3 +1,23 @@
+# randomForestSGT 2.1.0
+
+## New features
+
+* Added `keep.always` and `z.terms` to `rfsgt()` and `tune.hcut()`.
+  `keep.always` retains the linear terms of named predictors during filtering.
+  `z.terms` also retains their nonredundant powers and interactions with
+  other retained predictors as allowed by `hcut`. Both options keep terms
+  available to the lasso without forcing nonzero coefficients.
+* `rfsgt()` retains predictors named in either option even if `keep.only`
+  omits them. When using a precomputed filter, set these options in
+  `tune.hcut()`. `rfsgt()` warns if the filter lacks requested terms.
+* `cv.rfsgt()` passes both options to `tune.hcut()` in each training fold
+  unless overridden in `tune`.
+
+## Fixes and robustness
+
+* Fixed a tree-size error that could prevent `predict()` from using a saved
+  forest in a fresh R session, with or without `newdata`.
+
 # randomForestSGT 2.0.0
 
 ## New features
